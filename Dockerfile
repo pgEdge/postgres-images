@@ -386,12 +386,6 @@ CFEOF
 
 # Read by coldfront-entrypoint.sh. autoinstall stays off there: the RPM ships
 # all four extensions, and with allow_unsigned on it would fetch unsigned code.
-# Writable home for the config the entrypoint renders; the packaged one is
-# 0600 coldfront:coldfront and this image runs as postgres. Declared, not created
-# at runtime, so it is discoverable and mountable under --read-only.
-RUN install --verbose --directory --owner postgres --group postgres --mode 0700 \
-        /var/lib/pgedge/coldfront
-
 ENV COLDFRONT_PRELOAD="pg_duckdb,coldfront"
 ENV COLDFRONT_EXTENSION_DIR="/usr/lib/pgedge/coldfront/duckdb-extensions"
 

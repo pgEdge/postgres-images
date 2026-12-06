@@ -248,6 +248,16 @@ func runEntrypointTests(runner *DefaultEntrypointRunner, flavor string) int {
 			fmt.Printf("  ColdFront entrypoint test                              ✅\n")
 		}
 		fmt.Println()
+
+		printPhaseHeader("Phase 2c: ColdFront Tools Through the Entrypoint")
+		if err := runner.TestColdfrontTools(); err != nil {
+			errorCount++
+			fmt.Printf("  ColdFront tools test                                   ❌\n")
+			log.Printf("    Error: %v", err)
+		} else {
+			fmt.Printf("  ColdFront tools test                                   ✅\n")
+		}
+		fmt.Println()
 	}
 
 	return errorCount
@@ -326,7 +336,7 @@ func printSummary(errorCount int, flavor, spockMajor string) {
 		testsRun++ // patroni entrypoint
 	}
 	if flavor == "coldfront" {
-		testsRun++ // coldfront entrypoint
+		testsRun += 2 // coldfront entrypoint, coldfront tools
 	}
 
 	fmt.Println()
@@ -548,6 +558,88 @@ func (r *DefaultEntrypointRunner) TestColdfrontEntrypoint() error {
 		return fmt.Errorf("ensure_pg_attached: %w", err)
 	}
 	return nil
+}
+
+// TestColdfrontTools runs each ColdFront tool through the entrypoint and checks
+// that the arguments reach it unchanged. Nothing listens on PGPORT, so each
+// run fails at its connection; the log prefix says which code path got there:
+// a management subcommand logs "<subcommand>: ", the default archive run logs
+// "connect pg: ". COLDFRONT_PG_DSN is set on purpose: an entrypoint that turned
+// it into "-config <file>" ahead of the arguments sent "register" to the
+// default archive run and gave the compactor a flag it does not define.
+func (r *DefaultEntrypointRunner) TestColdfrontTools() error {
+	env := []string{
+		"PGHOST=127.0.0.1",
+		"PGPORT=1",
+		"COLDFRONT_PG_DSN=host=127.0.0.1 port=1 dbname=x user=y",
+	}
+	cases := []struct {
+		name      string
+		cmd       []string
+		want      string
+		forbidden []string
+	}{
+		{"archiver register", []string{"archiver", "register", "--table", "t", "--period", "monthly", "--hot-period", "3 months"},
+			"register: ", []string{"connect pg:", "flag provided but not defined"}},
+		{"partitioner list", []string{"partitioner", "list"},
+			"list: ", []string{"flag provided but not defined"}},
+		{"compactor", []string{"compactor", "--table", "t"},
+			"", []string{"flag provided but not defined"}},
+		{"archiver -version", []string{"archiver", "-version"},
+			"archiver v", nil},
+	}
+	for _, c := range cases {
+		out, err := r.runOnce(c.cmd, env)
+		if err != nil {
+			return fmt.Errorf("%s: %w", c.name, err)
+		}
+		if c.want != "" && !strings.Contains(out, c.want) {
+			return fmt.Errorf("%s: output lacks %q:\n%s", c.name, c.want, strings.TrimSpace(out))
+		}
+		for _, f := range c.forbidden {
+			if strings.Contains(out, f) {
+				return fmt.Errorf("%s: output has %q:\n%s", c.name, f, strings.TrimSpace(out))
+			}
+		}
+		fmt.Printf("  %-55s✅\n", c.name)
+	}
+	return nil
+}
+
+// runOnce runs the image with cmd to completion and returns its combined
+// output; the exit code is the tool's and is not checked here.
+func (r *DefaultEntrypointRunner) runOnce(cmd, env []string) (string, error) {
+	resp, err := r.cli.ContainerCreate(r.ctx, &container.Config{Image: r.image, Cmd: cmd, Env: env},
+		&container.HostConfig{}, nil, nil, "")
+	if err != nil {
+		return "", fmt.Errorf("error creating container: %w", err)
+	}
+	defer r.cleanupContainer(resp.ID)
+
+	if err := r.cli.ContainerStart(r.ctx, resp.ID, container.StartOptions{}); err != nil {
+		return "", fmt.Errorf("error starting container: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(r.ctx, 60*time.Second)
+	defer cancel()
+	statusCh, errCh := r.cli.ContainerWait(ctx, resp.ID, container.WaitConditionNotRunning)
+	select {
+	case err := <-errCh:
+		if err != nil {
+			return "", fmt.Errorf("waiting for container: %w", err)
+		}
+	case <-statusCh:
+	}
+
+	logs, err := r.cli.ContainerLogs(r.ctx, resp.ID, container.LogsOptions{ShowStdout: true, ShowStderr: true})
+	if err != nil {
+		return "", fmt.Errorf("reading logs: %w", err)
+	}
+	defer logs.Close()
+	var buf bytes.Buffer
+	if _, err := stdcopy.StdCopy(&buf, &buf, logs); err != nil {
+		return "", fmt.Errorf("reading logs: %w", err)
+	}
+	return buf.String(), nil
 }
 
 func (r *DefaultEntrypointRunner) cleanupContainer(containerID string) {

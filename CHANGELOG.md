@@ -3,6 +3,16 @@
 ## Unreleased
 
 - Upgraded Spock to 5.0.15 in the spock 5 images
+- The coldfront images run the archiver, partitioner and compactor with their
+  arguments unchanged. The entrypoint no longer renders a config file from
+  `COLDFRONT_PG_DSN` and the other `COLDFRONT_*` tool variables, or passes
+  `COLDFRONT_CONFIG` as `-config`: since ColdFront 1.0.0-beta3 the tools read
+  their configuration from the server, and the injected `-config` sent
+  subcommands such as `archiver register` to the default archive run and made
+  the compactor exit with an unknown flag. Connect the tools through `--dsn`
+  or the libpq environment (`PGHOST`, `PGUSER`, ...) instead of
+  `COLDFRONT_PG_DSN`. `COLDFRONT_WAREHOUSE` and `COLDFRONT_LAKEKEEPER` still
+  configure the server.
 
 ## 2026-11-17
 
