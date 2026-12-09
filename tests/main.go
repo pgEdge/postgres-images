@@ -1082,6 +1082,13 @@ func getPostQuantumTLSTests() []Test {
 			ExpectedOutput: expectTrimmed("DEFAULT:PQ"),
 		},
 		{
+			// libpq links the libssl from openssl-libs, which the hybrid
+			// group needs at 3.5 or later.
+			Name:           "OpenSSL library is 3.5 or later",
+			Cmd:            "rpm -q --qf '%{VERSION}' openssl-libs",
+			ExpectedOutput: expectMinVersion(3, 5),
+		},
+		{
 			Name: "OpenSSL client offers X25519MLKEM768 by default",
 			Cmd: "bash -c '" + pqTLSCert + " || exit 1; " +
 				"openssl s_server -quiet -accept 127.0.0.1:44330 -groups X25519MLKEM768 " +
@@ -1260,6 +1267,29 @@ func expectContains(want string) func(int, string) error {
 		}
 		if !strings.Contains(output, want) {
 			return fmt.Errorf("expected output containing %q, got: %s", want, strings.TrimSpace(output))
+		}
+		return nil
+	}
+}
+
+// expectMinVersion checks that the output is a version of at least major.minor.
+func expectMinVersion(major, minor int) func(int, string) error {
+	return func(exitCode int, output string) error {
+		if exitCode != 0 {
+			return fmt.Errorf("unexpected exit code: %d", exitCode)
+		}
+		got := strings.TrimSpace(output)
+		parts := strings.SplitN(got, ".", 3)
+		if len(parts) < 2 {
+			return fmt.Errorf("expected a version, got %q", got)
+		}
+		gotMaj, err1 := strconv.Atoi(parts[0])
+		gotMin, err2 := strconv.Atoi(parts[1])
+		if err1 != nil || err2 != nil {
+			return fmt.Errorf("expected a version, got %q", got)
+		}
+		if gotMaj < major || (gotMaj == major && gotMin < minor) {
+			return fmt.Errorf("expected %d.%d or later, got %s", major, minor, got)
 		}
 		return nil
 	}
