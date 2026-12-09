@@ -630,7 +630,7 @@ func (r *DefaultEntrypointRunner) TestColdfrontTools() error {
 		{"partitioner list", []string{"partitioner", "list"},
 			"list: ", []string{"flag provided but not defined"}},
 		{"compactor", []string{"compactor", "--table", "t"},
-			"", []string{"flag provided but not defined"}},
+			"compactor: connect postgres: ", []string{"flag provided but not defined"}},
 		{"archiver -version", []string{"archiver", "-version"},
 			"archiver v", nil},
 	}
