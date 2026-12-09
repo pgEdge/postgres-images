@@ -311,26 +311,26 @@ def make_flavor_images(
 all_images: list[PgEdgeImage] = [
     # PostgreSQL-only base, one per major; no spock segment.
     PgEdgeImage(
-        postgres_version="16.16", spock_version="", epoch=2, flavor="postgres",
+        postgres_version="16.16", spock_version="", epoch=3, flavor="postgres",
         is_latest_for_pg_major=True,
     ),
     PgEdgeImage(
-        postgres_version="17.12", spock_version="", epoch=2, flavor="postgres",
+        postgres_version="17.12", spock_version="", epoch=3, flavor="postgres",
         is_latest_for_pg_major=True,
     ),
     PgEdgeImage(
-        postgres_version="18.7", spock_version="", epoch=2, flavor="postgres",
+        postgres_version="18.7", spock_version="", epoch=3, flavor="postgres",
         is_latest_for_pg_major=True,
     ),
     PgEdgeImage(
-        postgres_version="19.0", spock_version="", epoch=1, flavor="postgres",
+        postgres_version="19.0", spock_version="", epoch=2, flavor="postgres",
         is_latest_for_pg_major=True,
     ),
     # pg16 images
     *make_flavor_images(
         postgres_version="16.16",
         spock_version="5.0.15",
-        epochs={"minimal": 1, "standard": 2, "coldfront": 1},
+        epochs={"minimal": 2, "standard": 2, "coldfront": 1},
         channels={"standard": "staging", "coldfront": "staging"},
         flavor_versions={"coldfront": "1.0.0"},
         is_latest_for_pg_major=True,
@@ -340,7 +340,7 @@ all_images: list[PgEdgeImage] = [
     *make_flavor_images(
         postgres_version="17.12",
         spock_version="5.0.15",
-        epochs={"minimal": 1, "standard": 2, "coldfront": 1},
+        epochs={"minimal": 2, "standard": 2, "coldfront": 1},
         channels={"standard": "staging", "coldfront": "staging"},
         flavor_versions={"coldfront": "1.0.0"},
         is_latest_for_pg_major=True,
@@ -350,7 +350,7 @@ all_images: list[PgEdgeImage] = [
     *make_flavor_images(
         postgres_version="18.7",
         spock_version="5.0.15",
-        epochs={"minimal": 1, "standard": 2, "coldfront": 1},
+        epochs={"minimal": 2, "standard": 2, "coldfront": 1},
         channels={"standard": "staging", "coldfront": "staging"},
         flavor_versions={"coldfront": "1.0.0"},
         is_latest_for_pg_major=True,
@@ -360,7 +360,7 @@ all_images: list[PgEdgeImage] = [
     *make_flavor_images(
         postgres_version="19.0",
         spock_version="5.0.15",
-        epochs={"minimal": 1, "standard": 2},
+        epochs={"minimal": 2, "standard": 2},
         channels={"standard": "staging"},
         is_latest_for_pg_major=True,
         is_latest_for_spock_major=True,
@@ -369,7 +369,7 @@ all_images: list[PgEdgeImage] = [
     *make_flavor_images(
         postgres_version="16.16",
         spock_version="6.0.0-beta2",
-        epochs={"minimal": 1, "standard": 2, "coldfront": 1},
+        epochs={"minimal": 2, "standard": 2, "coldfront": 1},
         channels={"standard": "staging", "coldfront": "staging"},
         flavor_versions={"coldfront": "1.0.0"},
         is_latest_for_pg_major=True,
@@ -379,7 +379,7 @@ all_images: list[PgEdgeImage] = [
     *make_flavor_images(
         postgres_version="17.12",
         spock_version="6.0.0-beta2",
-        epochs={"minimal": 1, "standard": 2, "coldfront": 1},
+        epochs={"minimal": 2, "standard": 2, "coldfront": 1},
         channels={"standard": "staging", "coldfront": "staging"},
         flavor_versions={"coldfront": "1.0.0"},
         is_latest_for_pg_major=True,
@@ -389,7 +389,7 @@ all_images: list[PgEdgeImage] = [
     *make_flavor_images(
         postgres_version="18.7",
         spock_version="6.0.0-beta2",
-        epochs={"minimal": 1, "standard": 2, "coldfront": 1},
+        epochs={"minimal": 2, "standard": 2, "coldfront": 1},
         channels={"standard": "staging", "coldfront": "staging"},
         flavor_versions={"coldfront": "1.0.0"},
         is_latest_for_pg_major=True,
@@ -399,7 +399,7 @@ all_images: list[PgEdgeImage] = [
     *make_flavor_images(
         postgres_version="19.0",
         spock_version="6.0.0-beta2",
-        epochs={"minimal": 1, "standard": 2},
+        epochs={"minimal": 2, "standard": 2},
         channels={"standard": "staging"},
         is_latest_for_pg_major=True,
         is_latest_for_spock_major=True,

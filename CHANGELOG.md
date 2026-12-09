@@ -7,6 +7,13 @@
   package channel
 - Upgraded pgmq to 1.13.2 and supautils to 4.0.1 in the standard images,
   built from the staging package channel
+- All images set the crypto policy to `DEFAULT:PQ`, so libpq and other TLS
+  clients in the image offer hybrid post-quantum key exchange
+  (`X25519MLKEM768`) first. PostgreSQL 18 and 19 servers offer it once
+  `ssl_groups` lists it. All images are rebuilt: postgres images at epoch 3
+  (PostgreSQL 19 at epoch 2) and minimal images at epoch 2. The image tests
+  check the policy, and on PostgreSQL 18 and later a libpq connection to a
+  server that accepts only `X25519MLKEM768`.
 - The coldfront image tags carry the ColdFront version, e.g.
   `18.7-spock5.0.15-coldfront1.0.0-1` and `18-spock5-coldfront1.0.0`, so
   images with different ColdFront versions never share a tag. The tags

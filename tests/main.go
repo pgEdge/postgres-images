@@ -79,6 +79,7 @@ func main() {
 	// actually ships the spock version its tag advertises.
 	spockMajor := spockMajorFromImage(image)
 	coldfrontVersion = coldfrontVersionFromImage(image)
+	pgMajor = pgMajorFromImage(image)
 
 	printHeader(image, flavor)
 
@@ -124,6 +125,9 @@ func spockMajorFromImage(image string) string {
 	}
 	return major.String()
 }
+
+// pgMajor is the PostgreSQL major the image tag advertises, e.g. 18.
+var pgMajor int
 
 // coldfrontVersion is the ColdFront version the image tag advertises, e.g.
 // "1.0.0" for "...-coldfront1.0.0-1"; empty when the tag names none.
@@ -1049,6 +1053,69 @@ func buildTestSuite(spockMajor string) []Test {
 	tests = append(tests, getSpockVersionTests(spockMajor)...)
 	tests = append(tests, getStandardOnlyTests()...)
 	tests = append(tests, getColdfrontTests()...)
+	tests = append(tests, getPostQuantumTLSTests()...)
+	return tests
+}
+
+// pqTLSDir holds the throwaway certificate the post-quantum TLS tests use.
+const pqTLSDir = "/tmp/pq-tls"
+
+// pqTLSCert creates a self-signed certificate and key in pqTLSDir.
+const pqTLSCert = "mkdir -p " + pqTLSDir + " && openssl req -x509 -newkey ec " +
+	"-pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=localhost -days 1 " +
+	"-keyout " + pqTLSDir + "/key -out " + pqTLSDir + "/cert 2>/dev/null && " +
+	"chmod 600 " + pqTLSDir + "/key"
+
+// getPostQuantumTLSTests checks that the image offers hybrid post-quantum key
+// exchange (X25519MLKEM768) by default. Each server below accepts only that
+// group, so a client that does not offer it fails the handshake.
+//
+// Every image is checked through OpenSSL's defaults, which libpq uses as they
+// are. Only PostgreSQL 18 and later servers can offer the group (through
+// ssl_groups; ssl_ecdh_curve takes one classical curve), so the libpq
+// connection itself is checked there.
+func getPostQuantumTLSTests() []Test {
+	tests := []Test{
+		{
+			Name:           "crypto policy is DEFAULT:PQ",
+			Cmd:            "update-crypto-policies --show",
+			ExpectedOutput: expectTrimmed("DEFAULT:PQ"),
+		},
+		{
+			Name: "OpenSSL client offers X25519MLKEM768 by default",
+			Cmd: "bash -c '" + pqTLSCert + " || exit 1; " +
+				"openssl s_server -quiet -accept 127.0.0.1:44330 -groups X25519MLKEM768 " +
+				"-cert " + pqTLSDir + "/cert -key " + pqTLSDir + "/key >/dev/null 2>&1 & " +
+				"for i in 1 2 3 4 5 6 7 8 9 10; do " +
+				"out=$(echo | openssl s_client -connect 127.0.0.1:44330 -brief 2>&1); " +
+				"case $out in *\"group: X25519MLKEM768\"*) break;; esac; sleep 1; done; " +
+				// Reap s_server before exiting: postgres is PID 1 here, and
+				// an orphan it does not know about dying looks like a crash.
+				"kill $! 2>/dev/null; wait $! 2>/dev/null; echo \"$out\"'",
+			ExpectedOutput: expectContains("Negotiated TLS1.3 group: X25519MLKEM768"),
+		},
+	}
+
+	if pgMajor >= 18 {
+		set := func(name, value string) string {
+			return ` -c "ALTER SYSTEM SET ` + name + ` = \"` + value + `\""`
+		}
+		reset := func(name string) string { return ` -c "ALTER SYSTEM RESET ` + name + `"` }
+		tests = append(tests, Test{
+			Name: "libpq negotiates X25519MLKEM768 with the server",
+			Cmd: "bash -c '" + pqTLSCert + " && " +
+				"psql -U postgres -d testdb -q" +
+				set("ssl_cert_file", pqTLSDir+"/cert") + set("ssl_key_file", pqTLSDir+"/key") +
+				set("ssl_groups", "X25519MLKEM768") + ` -c "ALTER SYSTEM SET ssl = on"` +
+				` -c "SELECT pg_reload_conf()" >/dev/null && sleep 1; ` +
+				`PGPASSWORD=testpassword psql "host=127.0.0.1 user=postgres dbname=testdb sslmode=require" ` +
+				`-Atc "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()"; rc=$?; ` +
+				"psql -U postgres -d testdb -q" + reset("ssl") + reset("ssl_groups") +
+				reset("ssl_cert_file") + reset("ssl_key_file") +
+				` -c "SELECT pg_reload_conf()" >/dev/null; exit $rc'`,
+			ExpectedOutput: expectTrimmed("t"),
+		})
+	}
 	return tests
 }
 
@@ -1184,6 +1251,19 @@ func getCommonExtensionTests() []Test {
 // duckdb.autoinstall_known_extensions is off, so a successful load proves the
 // extensions are read from the read-only package path rather than fetched.
 const rpmExtensionDir = "/usr/lib/pgedge/coldfront/duckdb-extensions"
+
+// expectContains passes when the command succeeds and its output has want.
+func expectContains(want string) func(int, string) error {
+	return func(exitCode int, output string) error {
+		if exitCode != 0 {
+			return fmt.Errorf("unexpected exit code: %d", exitCode)
+		}
+		if !strings.Contains(output, want) {
+			return fmt.Errorf("expected output containing %q, got: %s", want, strings.TrimSpace(output))
+		}
+		return nil
+	}
+}
 
 func expectTrimmed(want string) func(int, string) error {
 	return func(exitCode int, output string) error {

@@ -28,6 +28,14 @@ useradd -u ${POSTGRES_USER_ID} -m postgres -s /bin/bash
 dnf install -y epel-release dnf
 dnf config-manager --set-enabled crb
 dnf update -y --allowerasing
+
+# Put the hybrid post-quantum groups (X25519MLKEM768 first) at the front of
+# every TLS handshake the image makes, PostgreSQL's libpq included, so Spock
+# subscriptions and other client connections negotiate hybrid key exchange
+# with any server that offers it and fall back to X25519 with one that does
+# not. A PostgreSQL 18 or later server offers it only once ssl_groups lists it.
+update-crypto-policies --set DEFAULT:PQ
+
 # downloads.pgedge.com, not dnf.pgedge.com: the gated repository cannot serve
 # the package that configures access to it.
 dnf install -y https://downloads.pgedge.com/reporpm/pgedge-release-latest.noarch.rpm
