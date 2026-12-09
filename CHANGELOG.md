@@ -5,6 +5,8 @@
 - Upgraded Spock to 5.0.15 in the spock 5 images
 - Upgraded ColdFront to 1.0.0 in the coldfront images, built from the staging
   package channel
+- Upgraded pgmq to 1.13.2 and supautils to 4.0.1 in the standard images,
+  built from the staging package channel
 - The coldfront image tags carry the ColdFront version, e.g.
   `18.7-spock5.0.15-coldfront1.0.0-1` and `18-spock5-coldfront1.0.0`, so
   images with different ColdFront versions never share a tag. The tags
