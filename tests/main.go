@@ -78,6 +78,8 @@ func main() {
 	// "...-spock6.0.0-beta1-standard" -> "6"). Used to assert that the image
 	// actually ships the spock version its tag advertises.
 	spockMajor := spockMajorFromImage(image)
+	coldfrontVersion = coldfrontVersionFromImage(image)
+	pgMajor = pgMajorFromImage(image)
 
 	printHeader(image, flavor)
 
@@ -122,6 +124,54 @@ func spockMajorFromImage(image string) string {
 		major.WriteRune(c)
 	}
 	return major.String()
+}
+
+// pgMajor is the PostgreSQL major the image tag advertises, e.g. 18.
+var pgMajor int
+
+// coldfrontVersion is the ColdFront version the image tag advertises, e.g.
+// "1.0.0" for "...-coldfront1.0.0-1"; empty when the tag names none.
+var coldfrontVersion string
+
+// coldfrontVersionFromImage extracts the ColdFront version from an image
+// reference's tag: "...:18.7-spock5.0.15-coldfront1.0.0-1" and
+// "...:18-spock5-coldfront1.0.0" both yield "1.0.0", and a pre-release such as
+// "...-coldfront1.1.0-rc1-2" yields "1.1.0-rc1". A trailing all-digit segment
+// is the epoch. It returns "" for a tag without a ColdFront version, such as
+// "...:18-spock5-coldfront", and the version assertion is then skipped.
+func coldfrontVersionFromImage(image string) string {
+	tag := image
+	if idx := strings.LastIndex(image, ":"); idx > strings.LastIndex(image, "/") {
+		tag = image[idx+1:]
+	}
+
+	idx := strings.LastIndex(tag, "-coldfront")
+	if idx == -1 {
+		return ""
+	}
+	version := tag[idx+len("-coldfront"):]
+
+	if dash := strings.LastIndex(version, "-"); dash != -1 {
+		if _, err := strconv.Atoi(version[dash+1:]); err == nil {
+			version = version[:dash]
+		}
+	}
+	return version
+}
+
+// coldfrontPackageMatches reports whether an installed pgedge-coldfront
+// version-release is the ColdFront version a tag advertises. RPM keeps a
+// pre-release in the release field, so 1.1.0-rc1 ships as 1.1.0-rc1_1 and the
+// final 1.0.0 as 1.0.0-1; the final version must not accept 1.0.0-beta4_1.
+func coldfrontPackageMatches(installed, version string) bool {
+	rest, ok := strings.CutPrefix(installed, version)
+	if !ok {
+		return false
+	}
+	if strings.Contains(version, "-") {
+		return strings.HasPrefix(rest, "_")
+	}
+	return len(rest) > 1 && rest[0] == '-' && rest[1] >= '0' && rest[1] <= '9'
 }
 
 // TEMPORARY: pg_tokenizer and vchord_bm25 have no PG 19 build, so the PG 19
@@ -248,6 +298,16 @@ func runEntrypointTests(runner *DefaultEntrypointRunner, flavor string) int {
 			fmt.Printf("  ColdFront entrypoint test                              ✅\n")
 		}
 		fmt.Println()
+
+		printPhaseHeader("Phase 2c: ColdFront Tools Through the Entrypoint")
+		if err := runner.TestColdfrontTools(); err != nil {
+			errorCount++
+			fmt.Printf("  ColdFront tools test                                   ❌\n")
+			log.Printf("    Error: %v", err)
+		} else {
+			fmt.Printf("  ColdFront tools test                                   ✅\n")
+		}
+		fmt.Println()
 	}
 
 	return errorCount
@@ -326,7 +386,7 @@ func printSummary(errorCount int, flavor, spockMajor string) {
 		testsRun++ // patroni entrypoint
 	}
 	if flavor == "coldfront" {
-		testsRun++ // coldfront entrypoint
+		testsRun += 2 // coldfront entrypoint, coldfront tools
 	}
 
 	fmt.Println()
@@ -548,6 +608,88 @@ func (r *DefaultEntrypointRunner) TestColdfrontEntrypoint() error {
 		return fmt.Errorf("ensure_pg_attached: %w", err)
 	}
 	return nil
+}
+
+// TestColdfrontTools runs each ColdFront tool through the entrypoint and checks
+// that the arguments reach it unchanged. Nothing listens on PGPORT, so each
+// run fails at its connection; the log prefix says which code path got there:
+// a management subcommand logs "<subcommand>: ", the default archive run logs
+// "connect pg: ". COLDFRONT_PG_DSN is set on purpose: an entrypoint that turned
+// it into "-config <file>" ahead of the arguments sent "register" to the
+// default archive run and gave the compactor a flag it does not define.
+func (r *DefaultEntrypointRunner) TestColdfrontTools() error {
+	env := []string{
+		"PGHOST=127.0.0.1",
+		"PGPORT=1",
+		"COLDFRONT_PG_DSN=host=127.0.0.1 port=1 dbname=x user=y",
+	}
+	cases := []struct {
+		name      string
+		cmd       []string
+		want      string
+		forbidden []string
+	}{
+		{"archiver register", []string{"archiver", "register", "--table", "t", "--period", "monthly", "--hot-period", "3 months"},
+			"register: ", []string{"connect pg:", "flag provided but not defined"}},
+		{"partitioner list", []string{"partitioner", "list"},
+			"list: ", []string{"flag provided but not defined"}},
+		{"compactor", []string{"compactor", "--table", "t"},
+			"compactor: connect postgres: ", []string{"flag provided but not defined"}},
+		{"archiver -version", []string{"archiver", "-version"},
+			"archiver v", nil},
+	}
+	for _, c := range cases {
+		out, err := r.runOnce(c.cmd, env)
+		if err != nil {
+			return fmt.Errorf("%s: %w", c.name, err)
+		}
+		if c.want != "" && !strings.Contains(out, c.want) {
+			return fmt.Errorf("%s: output lacks %q:\n%s", c.name, c.want, strings.TrimSpace(out))
+		}
+		for _, f := range c.forbidden {
+			if strings.Contains(out, f) {
+				return fmt.Errorf("%s: output has %q:\n%s", c.name, f, strings.TrimSpace(out))
+			}
+		}
+		fmt.Printf("  %-55s✅\n", c.name)
+	}
+	return nil
+}
+
+// runOnce runs the image with cmd to completion and returns its combined
+// output; the exit code is the tool's and is not checked here.
+func (r *DefaultEntrypointRunner) runOnce(cmd, env []string) (string, error) {
+	resp, err := r.cli.ContainerCreate(r.ctx, &container.Config{Image: r.image, Cmd: cmd, Env: env},
+		&container.HostConfig{}, nil, nil, "")
+	if err != nil {
+		return "", fmt.Errorf("error creating container: %w", err)
+	}
+	defer r.cleanupContainer(resp.ID)
+
+	if err := r.cli.ContainerStart(r.ctx, resp.ID, container.StartOptions{}); err != nil {
+		return "", fmt.Errorf("error starting container: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(r.ctx, 60*time.Second)
+	defer cancel()
+	statusCh, errCh := r.cli.ContainerWait(ctx, resp.ID, container.WaitConditionNotRunning)
+	select {
+	case err := <-errCh:
+		if err != nil {
+			return "", fmt.Errorf("waiting for container: %w", err)
+		}
+	case <-statusCh:
+	}
+
+	logs, err := r.cli.ContainerLogs(r.ctx, resp.ID, container.LogsOptions{ShowStdout: true, ShowStderr: true})
+	if err != nil {
+		return "", fmt.Errorf("reading logs: %w", err)
+	}
+	defer logs.Close()
+	var buf bytes.Buffer
+	if _, err := stdcopy.StdCopy(&buf, &buf, logs); err != nil {
+		return "", fmt.Errorf("reading logs: %w", err)
+	}
+	return buf.String(), nil
 }
 
 func (r *DefaultEntrypointRunner) cleanupContainer(containerID string) {
@@ -911,6 +1053,76 @@ func buildTestSuite(spockMajor string) []Test {
 	tests = append(tests, getSpockVersionTests(spockMajor)...)
 	tests = append(tests, getStandardOnlyTests()...)
 	tests = append(tests, getColdfrontTests()...)
+	tests = append(tests, getPostQuantumTLSTests()...)
+	return tests
+}
+
+// pqTLSDir holds the throwaway certificate the post-quantum TLS tests use.
+const pqTLSDir = "/tmp/pq-tls"
+
+// pqTLSCert creates a self-signed certificate and key in pqTLSDir.
+const pqTLSCert = "mkdir -p " + pqTLSDir + " && openssl req -x509 -newkey ec " +
+	"-pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=localhost -days 1 " +
+	"-keyout " + pqTLSDir + "/key -out " + pqTLSDir + "/cert 2>/dev/null && " +
+	"chmod 600 " + pqTLSDir + "/key"
+
+// getPostQuantumTLSTests checks that the image offers hybrid post-quantum key
+// exchange (X25519MLKEM768) by default. Each server below accepts only that
+// group, so a client that does not offer it fails the handshake.
+//
+// Every image is checked through OpenSSL's defaults, which libpq uses as they
+// are. Only PostgreSQL 18 and later servers can offer the group (through
+// ssl_groups; ssl_ecdh_curve takes one classical curve), so the libpq
+// connection itself is checked there.
+func getPostQuantumTLSTests() []Test {
+	tests := []Test{
+		{
+			Name:           "crypto policy is DEFAULT:PQ",
+			Cmd:            "update-crypto-policies --show",
+			ExpectedOutput: expectTrimmed("DEFAULT:PQ"),
+		},
+		{
+			// libpq links the libssl from openssl-libs, which the hybrid
+			// group needs at 3.5 or later.
+			Name:           "OpenSSL library is 3.5 or later",
+			Cmd:            "rpm -q --qf '%{VERSION}' openssl-libs",
+			ExpectedOutput: expectMinVersion(3, 5),
+		},
+		{
+			Name: "OpenSSL client offers X25519MLKEM768 by default",
+			Cmd: "bash -c '" + pqTLSCert + " || exit 1; " +
+				"openssl s_server -quiet -accept 127.0.0.1:44330 -groups X25519MLKEM768 " +
+				"-cert " + pqTLSDir + "/cert -key " + pqTLSDir + "/key >/dev/null 2>&1 & " +
+				"for i in 1 2 3 4 5 6 7 8 9 10; do " +
+				"out=$(echo | openssl s_client -connect 127.0.0.1:44330 -brief 2>&1); " +
+				"case $out in *\"group: X25519MLKEM768\"*) break;; esac; sleep 1; done; " +
+				// Reap s_server before exiting: postgres is PID 1 here, and
+				// an orphan it does not know about dying looks like a crash.
+				"kill $! 2>/dev/null; wait $! 2>/dev/null; echo \"$out\"'",
+			ExpectedOutput: expectContains("Negotiated TLS1.3 group: X25519MLKEM768"),
+		},
+	}
+
+	if pgMajor >= 18 {
+		set := func(name, value string) string {
+			return ` -c "ALTER SYSTEM SET ` + name + ` = \"` + value + `\""`
+		}
+		reset := func(name string) string { return ` -c "ALTER SYSTEM RESET ` + name + `"` }
+		tests = append(tests, Test{
+			Name: "libpq negotiates X25519MLKEM768 with the server",
+			Cmd: "bash -c '" + pqTLSCert + " && " +
+				"psql -U postgres -d testdb -q" +
+				set("ssl_cert_file", pqTLSDir+"/cert") + set("ssl_key_file", pqTLSDir+"/key") +
+				set("ssl_groups", "X25519MLKEM768") + ` -c "ALTER SYSTEM SET ssl = on"` +
+				` -c "SELECT pg_reload_conf()" >/dev/null && sleep 1; ` +
+				`PGPASSWORD=testpassword psql "host=127.0.0.1 user=postgres dbname=testdb sslmode=require" ` +
+				`-Atc "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()"; rc=$?; ` +
+				"psql -U postgres -d testdb -q" + reset("ssl") + reset("ssl_groups") +
+				reset("ssl_cert_file") + reset("ssl_key_file") +
+				` -c "SELECT pg_reload_conf()" >/dev/null; exit $rc'`,
+			ExpectedOutput: expectTrimmed("t"),
+		})
+	}
 	return tests
 }
 
@@ -1047,6 +1259,42 @@ func getCommonExtensionTests() []Test {
 // extensions are read from the read-only package path rather than fetched.
 const rpmExtensionDir = "/usr/lib/pgedge/coldfront/duckdb-extensions"
 
+// expectContains passes when the command succeeds and its output has want.
+func expectContains(want string) func(int, string) error {
+	return func(exitCode int, output string) error {
+		if exitCode != 0 {
+			return fmt.Errorf("unexpected exit code: %d", exitCode)
+		}
+		if !strings.Contains(output, want) {
+			return fmt.Errorf("expected output containing %q, got: %s", want, strings.TrimSpace(output))
+		}
+		return nil
+	}
+}
+
+// expectMinVersion checks that the output is a version of at least major.minor.
+func expectMinVersion(major, minor int) func(int, string) error {
+	return func(exitCode int, output string) error {
+		if exitCode != 0 {
+			return fmt.Errorf("unexpected exit code: %d", exitCode)
+		}
+		got := strings.TrimSpace(output)
+		parts := strings.SplitN(got, ".", 3)
+		if len(parts) < 2 {
+			return fmt.Errorf("expected a version, got %q", got)
+		}
+		gotMaj, err1 := strconv.Atoi(parts[0])
+		gotMin, err2 := strconv.Atoi(parts[1])
+		if err1 != nil || err2 != nil {
+			return fmt.Errorf("expected a version, got %q", got)
+		}
+		if gotMaj < major || (gotMaj == major && gotMin < minor) {
+			return fmt.Errorf("expected %d.%d or later, got %s", major, minor, got)
+		}
+		return nil
+	}
+}
+
 func expectTrimmed(want string) func(int, string) error {
 	return func(exitCode int, output string) error {
 		if exitCode != 0 {
@@ -1067,7 +1315,7 @@ func getColdfrontTests() []Test {
 		`SELECT * FROM duckdb.query('SELECT count(*) FROM duckdb_extensions() ` +
 		`WHERE loaded AND install_path LIKE ''` + rpmExtensionDir + `%''');`
 
-	return []Test{
+	tests := []Test{
 		{
 			Name:           "pg_duckdb extension can be created",
 			ColdfrontOnly:  true,
@@ -1114,6 +1362,25 @@ func getColdfrontTests() []Test {
 			},
 		},
 	}
+
+	if coldfrontVersion != "" {
+		tests = append(tests, Test{
+			Name:          fmt.Sprintf("ColdFront package version is %s", coldfrontVersion),
+			ColdfrontOnly: true,
+			Cmd:           `rpm -q --qf '%{VERSION}-%{RELEASE}' pgedge-coldfront`,
+			ExpectedOutput: func(exitCode int, output string) error {
+				if exitCode != 0 {
+					return fmt.Errorf("unexpected exit code: %d", exitCode)
+				}
+				installed := strings.TrimSpace(output)
+				if !coldfrontPackageMatches(installed, coldfrontVersion) {
+					return fmt.Errorf("installed ColdFront %q does not match the tag's %s", installed, coldfrontVersion)
+				}
+				return nil
+			},
+		})
+	}
+	return tests
 }
 
 func getStandardOnlyTests() []Test {
