@@ -112,6 +112,18 @@ volumes:
 - Mutable tags also exist for:
   - The latest image for a given Postgres major.minor + spock major version, `pg<postgres major.minor>-spock<major>-<flavor>` , e.g. `17.6-spock5-standard`
   - The latest image for a given Postgres major + spock major version, `pg<postgres major>-spock<major>-<flavor>`, e.g. `17-spock5-standard`
+- The coldfront images also carry the ColdFront version after the flavor name,
+  the way the spock version follows `spock`. Their immutable tag is
+  `<postgres major.minor>-spock<major.minor.patch>-coldfront<version>-<epoch>`,
+  e.g. `18.7-spock5.0.15-coldfront1.0.0-1`, and two mutable tags keep the
+  version:
+  - `<postgres major.minor>-spock<major.minor.patch>-coldfront<version>`, e.g.
+    `18.7-spock5.0.15-coldfront1.0.0`
+  - `<postgres major>-spock<major>-coldfront<version>`, the latest image with
+    that ColdFront version, e.g. `18-spock5-coldfront1.0.0`
+
+  The tags without a version, such as `18-spock5-coldfront`, point at the
+  latest ColdFront.
 
 ## Testing
 

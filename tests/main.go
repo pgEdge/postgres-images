@@ -78,6 +78,7 @@ func main() {
 	// "...-spock6.0.0-beta1-standard" -> "6"). Used to assert that the image
 	// actually ships the spock version its tag advertises.
 	spockMajor := spockMajorFromImage(image)
+	coldfrontVersion = coldfrontVersionFromImage(image)
 
 	printHeader(image, flavor)
 
@@ -122,6 +123,51 @@ func spockMajorFromImage(image string) string {
 		major.WriteRune(c)
 	}
 	return major.String()
+}
+
+// coldfrontVersion is the ColdFront version the image tag advertises, e.g.
+// "1.0.0" for "...-coldfront1.0.0-1"; empty when the tag names none.
+var coldfrontVersion string
+
+// coldfrontVersionFromImage extracts the ColdFront version from an image
+// reference's tag: "...:18.7-spock5.0.15-coldfront1.0.0-1" and
+// "...:18-spock5-coldfront1.0.0" both yield "1.0.0", and a pre-release such as
+// "...-coldfront1.1.0-rc1-2" yields "1.1.0-rc1". A trailing all-digit segment
+// is the epoch. It returns "" for a tag without a ColdFront version, such as
+// "...:18-spock5-coldfront", and the version assertion is then skipped.
+func coldfrontVersionFromImage(image string) string {
+	tag := image
+	if idx := strings.LastIndex(image, ":"); idx > strings.LastIndex(image, "/") {
+		tag = image[idx+1:]
+	}
+
+	idx := strings.LastIndex(tag, "-coldfront")
+	if idx == -1 {
+		return ""
+	}
+	version := tag[idx+len("-coldfront"):]
+
+	if dash := strings.LastIndex(version, "-"); dash != -1 {
+		if _, err := strconv.Atoi(version[dash+1:]); err == nil {
+			version = version[:dash]
+		}
+	}
+	return version
+}
+
+// coldfrontPackageMatches reports whether an installed pgedge-coldfront
+// version-release is the ColdFront version a tag advertises. RPM keeps a
+// pre-release in the release field, so 1.1.0-rc1 ships as 1.1.0-rc1_1 and the
+// final 1.0.0 as 1.0.0-1; the final version must not accept 1.0.0-beta4_1.
+func coldfrontPackageMatches(installed, version string) bool {
+	rest, ok := strings.CutPrefix(installed, version)
+	if !ok {
+		return false
+	}
+	if strings.Contains(version, "-") {
+		return strings.HasPrefix(rest, "_")
+	}
+	return len(rest) > 1 && rest[0] == '-' && rest[1] >= '0' && rest[1] <= '9'
 }
 
 // TEMPORARY: pg_tokenizer and vchord_bm25 have no PG 19 build, so the PG 19
@@ -1159,7 +1205,7 @@ func getColdfrontTests() []Test {
 		`SELECT * FROM duckdb.query('SELECT count(*) FROM duckdb_extensions() ` +
 		`WHERE loaded AND install_path LIKE ''` + rpmExtensionDir + `%''');`
 
-	return []Test{
+	tests := []Test{
 		{
 			Name:           "pg_duckdb extension can be created",
 			ColdfrontOnly:  true,
@@ -1206,6 +1252,25 @@ func getColdfrontTests() []Test {
 			},
 		},
 	}
+
+	if coldfrontVersion != "" {
+		tests = append(tests, Test{
+			Name:          fmt.Sprintf("ColdFront package version is %s", coldfrontVersion),
+			ColdfrontOnly: true,
+			Cmd:           `rpm -q --qf '%{VERSION}-%{RELEASE}' pgedge-coldfront`,
+			ExpectedOutput: func(exitCode int, output string) error {
+				if exitCode != 0 {
+					return fmt.Errorf("unexpected exit code: %d", exitCode)
+				}
+				installed := strings.TrimSpace(output)
+				if !coldfrontPackageMatches(installed, coldfrontVersion) {
+					return fmt.Errorf("installed ColdFront %q does not match the tag's %s", installed, coldfrontVersion)
+				}
+				return nil
+			},
+		})
+	}
+	return tests
 }
 
 func getStandardOnlyTests() []Test {

@@ -67,6 +67,10 @@ class Tag:
     spock_version: str = None
     epoch: int = None
     flavor: str = None
+    # Version of the product a flavor adds on top of its parent, such as
+    # ColdFront in the coldfront flavor; it follows the flavor name the way the
+    # spock version follows "spock", e.g. "coldfront1.0.0".
+    flavor_version: str = None
 
     def __str__(self) -> str:
         tag = f"{self.postgres_version}"
@@ -76,6 +80,8 @@ class Tag:
 
         if self.flavor:
             tag += f"-{self.flavor}"
+            if self.flavor_version:
+                tag += self.flavor_version
 
         if self.epoch:
             tag += f"-{self.epoch}"
@@ -92,6 +98,8 @@ class PgEdgeImage:
     is_latest_for_spock_major: bool = False
     flavor: str = ""
     package_release_channel: str = ""
+    # See Tag.flavor_version. Empty for flavors that add no versioned product.
+    flavor_version: str = ""
 
     @property
     def postgres_major(self) -> str:
@@ -111,6 +119,8 @@ class PgEdgeImage:
 
         if flavor:
             filename += f"-{flavor}"
+            if flavor == self.flavor and self.flavor_version:
+                filename += self.flavor_version
 
         return filename + ".txt"
 
@@ -179,20 +189,50 @@ class PgEdgeImage:
         return Tag(
             postgres_version=self.postgres_version,
             flavor=self.flavor,
+            flavor_version=self.flavor_version,
             spock_version=self.spock_version,
             epoch=self.epoch,
         )
 
     @property
     def extra_tags(self) -> list[Tag]:
-        tags = [
-            # Mutable tag without epoch
+        tags = []
+
+        if self.flavor_version:
+            # Mutable tags that keep the flavor's product version: the exact
+            # line without epoch, and the latest image of the Postgres major
+            # and spock major with this version, e.g. 18-spock5-coldfront1.0.0.
+            # The version-less tags below then point at the newest version.
+            tags.append(
+                Tag(
+                    postgres_version=self.postgres_version,
+                    flavor=self.flavor,
+                    flavor_version=self.flavor_version,
+                    spock_version=self.spock_version,
+                )
+            )
+            if (
+                self.is_latest_for_spock_major
+                and self.is_latest_for_pg_major
+                and self.spock_version
+            ):
+                tags.append(
+                    Tag(
+                        postgres_version=self.postgres_major,
+                        flavor=self.flavor,
+                        flavor_version=self.flavor_version,
+                        spock_version=self.spock_major,
+                    )
+                )
+
+        # Mutable tag without epoch
+        tags.append(
             Tag(
                 postgres_version=self.postgres_version,
                 flavor=self.flavor,
                 spock_version=self.spock_version,
             )
-        ]
+        )
 
         if self.is_latest_for_spock_major and self.spock_version:
             # Mutable tag without spock minor/patch and epoch
@@ -230,6 +270,7 @@ def make_flavor_images(
     is_latest_for_pg_major: bool = False,
     is_latest_for_spock_major: bool = False,
     channels: dict[str, str] = None,
+    flavor_versions: dict[str, str] = None,
 ) -> list[PgEdgeImage]:
     """Build one image per entry in `epochs`, which maps flavor -> epoch.
 
@@ -243,8 +284,13 @@ def make_flavor_images(
     per flavor rather than per line: the channel is baked into the image, so
     putting a flavor on a non-default channel without also moving its epoch
     would let a rebuild change what an already-published immutable tag contains.
+
+    `flavor_versions` maps flavor -> version of the product that flavor adds,
+    e.g. {"coldfront": "1.0.0"}. It goes into the flavor's tags and packagelist
+    name, so images with different ColdFront versions never share a tag.
     """
     channels = channels or {}
+    flavor_versions = flavor_versions or {}
     return [
         PgEdgeImage(
             postgres_version=postgres_version,
@@ -254,6 +300,7 @@ def make_flavor_images(
             is_latest_for_spock_major=is_latest_for_spock_major,
             flavor=flavor,
             package_release_channel=channels.get(flavor, ""),
+            flavor_version=flavor_versions.get(flavor, ""),
         )
         for flavor, epoch in epochs.items()
     ]
@@ -284,6 +331,8 @@ all_images: list[PgEdgeImage] = [
         postgres_version="16.16",
         spock_version="5.0.15",
         epochs={"minimal": 1, "standard": 1, "coldfront": 1},
+        channels={"coldfront": "staging"},
+        flavor_versions={"coldfront": "1.0.0"},
         is_latest_for_pg_major=True,
         is_latest_for_spock_major=True,
     ),
@@ -292,6 +341,8 @@ all_images: list[PgEdgeImage] = [
         postgres_version="17.12",
         spock_version="5.0.15",
         epochs={"minimal": 1, "standard": 1, "coldfront": 1},
+        channels={"coldfront": "staging"},
+        flavor_versions={"coldfront": "1.0.0"},
         is_latest_for_pg_major=True,
         is_latest_for_spock_major=True,
     ),
@@ -300,6 +351,8 @@ all_images: list[PgEdgeImage] = [
         postgres_version="18.7",
         spock_version="5.0.15",
         epochs={"minimal": 1, "standard": 1, "coldfront": 1},
+        channels={"coldfront": "staging"},
+        flavor_versions={"coldfront": "1.0.0"},
         is_latest_for_pg_major=True,
         is_latest_for_spock_major=True,
     ),
@@ -316,6 +369,8 @@ all_images: list[PgEdgeImage] = [
         postgres_version="16.16",
         spock_version="6.0.0-beta2",
         epochs={"minimal": 1, "standard": 1, "coldfront": 1},
+        channels={"coldfront": "staging"},
+        flavor_versions={"coldfront": "1.0.0"},
         is_latest_for_pg_major=True,
         is_latest_for_spock_major=True,
     ),
@@ -324,6 +379,8 @@ all_images: list[PgEdgeImage] = [
         postgres_version="17.12",
         spock_version="6.0.0-beta2",
         epochs={"minimal": 1, "standard": 1, "coldfront": 1},
+        channels={"coldfront": "staging"},
+        flavor_versions={"coldfront": "1.0.0"},
         is_latest_for_pg_major=True,
         is_latest_for_spock_major=True,
     ),
@@ -332,6 +389,8 @@ all_images: list[PgEdgeImage] = [
         postgres_version="18.7",
         spock_version="6.0.0-beta2",
         epochs={"minimal": 1, "standard": 1, "coldfront": 1},
+        channels={"coldfront": "staging"},
+        flavor_versions={"coldfront": "1.0.0"},
         is_latest_for_pg_major=True,
         is_latest_for_spock_major=True,
     ),

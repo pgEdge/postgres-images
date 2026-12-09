@@ -3,6 +3,14 @@
 ## Unreleased
 
 - Upgraded Spock to 5.0.15 in the spock 5 images
+- Upgraded ColdFront to 1.0.0 in the coldfront images, built from the staging
+  package channel
+- The coldfront image tags carry the ColdFront version, e.g.
+  `18.7-spock5.0.15-coldfront1.0.0-1` and `18-spock5-coldfront1.0.0`, so
+  images with different ColdFront versions never share a tag. The tags
+  without a version, such as `18-spock5-coldfront`, still point at the latest
+  ColdFront. The image tests check that the installed ColdFront matches the
+  version in the tag.
 - The coldfront images run the archiver, partitioner and compactor with their
   arguments unchanged. The entrypoint no longer renders a config file from
   `COLDFRONT_PG_DSN` and the other `COLDFRONT_*` tool variables, or passes
