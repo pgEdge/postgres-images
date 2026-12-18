@@ -98,6 +98,19 @@ xargs dnf install -y < /usr/share/pgedge/packages.txt
 dnf update -y --exclude='pgedge-*'
 dnf clean all
 
+# A PostgreSQL 18 or later server picks its key-exchange groups from
+# ssl_groups, not from the crypto policy, and the built-in default
+# ('X25519:prime256v1') has no post-quantum group. Set it in the sample that
+# initdb copies into every new data directory, the hybrid group first and the
+# classical groups as fallback, so a server with ssl on negotiates
+# X25519MLKEM768 with a client that offers it and X25519 or P-256 with one that
+# does not. An existing data directory keeps its own postgresql.conf.
+if (( POSTGRES_MAJOR_VERSION >= 18 )); then
+    sample="/usr/pgsql-${POSTGRES_MAJOR_VERSION}/share/postgresql.conf.sample"
+    sed -i "s|^#ssl_groups = .*|ssl_groups = 'X25519MLKEM768:X25519:prime256v1'|" "${sample}"
+    grep -q "^ssl_groups = 'X25519MLKEM768:X25519:prime256v1'$" "${sample}"
+fi
+
 EOF
 
 ENV PGDATA=/var/lib/pgsql/${POSTGRES_MAJOR_VERSION}/data

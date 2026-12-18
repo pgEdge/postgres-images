@@ -1060,6 +1060,10 @@ func buildTestSuite(spockMajor string) []Test {
 // pqTLSDir holds the throwaway certificate the post-quantum TLS tests use.
 const pqTLSDir = "/tmp/pq-tls"
 
+// pqSSLGroups is the ssl_groups default the PostgreSQL 18 and later images set:
+// the hybrid post-quantum group first, then the classical ones.
+const pqSSLGroups = "X25519MLKEM768:X25519:prime256v1"
+
 // pqTLSCert creates a self-signed certificate and key in pqTLSDir.
 const pqTLSCert = "mkdir -p " + pqTLSDir + " && openssl req -x509 -newkey ec " +
 	"-pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=localhost -days 1 " +
@@ -1067,13 +1071,15 @@ const pqTLSCert = "mkdir -p " + pqTLSDir + " && openssl req -x509 -newkey ec " +
 	"chmod 600 " + pqTLSDir + "/key"
 
 // getPostQuantumTLSTests checks that the image offers hybrid post-quantum key
-// exchange (X25519MLKEM768) by default. Each server below accepts only that
-// group, so a client that does not offer it fails the handshake.
+// exchange (X25519MLKEM768) by default. The client checks use servers that
+// accept only that group, so a client that does not offer it fails the
+// handshake.
 //
 // Every image is checked through OpenSSL's defaults, which libpq uses as they
 // are. Only PostgreSQL 18 and later servers can offer the group (through
 // ssl_groups; ssl_ecdh_curve takes one classical curve), so the libpq
-// connection itself is checked there.
+// connection itself is checked there, along with the image's ssl_groups
+// default and the classical fallback it keeps.
 func getPostQuantumTLSTests() []Test {
 	tests := []Test{
 		{
@@ -1121,6 +1127,38 @@ func getPostQuantumTLSTests() []Test {
 				reset("ssl_cert_file") + reset("ssl_key_file") +
 				` -c "SELECT pg_reload_conf()" >/dev/null; exit $rc'`,
 			ExpectedOutput: expectTrimmed("t"),
+		}, Test{
+			Name:           "server ssl_groups defaults to " + pqSSLGroups,
+			Cmd:            `psql -U postgres -d testdb -Atc "SHOW ssl_groups"`,
+			ExpectedOutput: expectTrimmed(pqSSLGroups),
+		}, Test{
+			// With ssl on and ssl_groups left at the image default, a client
+			// offering only the hybrid group and one offering only X25519
+			// must both complete the handshake, each on its own group.
+			Name: "server's default ssl_groups serves hybrid and classical clients",
+			Cmd: "bash -c '" + pqTLSCert + " && " +
+				"psql -U postgres -d testdb -q" +
+				set("ssl_cert_file", pqTLSDir+"/cert") + set("ssl_key_file", pqTLSDir+"/key") +
+				` -c "ALTER SYSTEM SET ssl = on" -c "SELECT pg_reload_conf()" >/dev/null && sleep 1; ` +
+				"for g in X25519MLKEM768 X25519; do echo | openssl s_client -starttls postgres " +
+				"-connect 127.0.0.1:5432 -groups $g 2>&1 | grep -E \"Negotiated TLS1.3 group|Peer Temp Key\"; done; " +
+				"psql -U postgres -d testdb -q" + reset("ssl") +
+				reset("ssl_cert_file") + reset("ssl_key_file") +
+				` -c "SELECT pg_reload_conf()" >/dev/null'`,
+			ExpectedOutput: func(exitCode int, output string) error {
+				if exitCode != 0 {
+					return fmt.Errorf("unexpected exit code: %d", exitCode)
+				}
+				for _, want := range []string{
+					"Negotiated TLS1.3 group: X25519MLKEM768",
+					"Peer Temp Key: X25519,",
+				} {
+					if !strings.Contains(output, want) {
+						return fmt.Errorf("missing %q in output: %s", want, output)
+					}
+				}
+				return nil
+			},
 		})
 	}
 	return tests
