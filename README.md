@@ -112,6 +112,39 @@ volumes:
 - Mutable tags also exist for:
   - The latest image for a given Postgres major.minor + spock major version, `pg<postgres major.minor>-spock<major>-<flavor>` , e.g. `17.6-spock5-standard`
   - The latest image for a given Postgres major + spock major version, `pg<postgres major>-spock<major>-<flavor>`, e.g. `17-spock5-standard`
+- The coldfront images also carry the ColdFront version after the flavor name,
+  the way the spock version follows `spock`. Their immutable tag is
+  `<postgres major.minor>-spock<major.minor.patch>-coldfront<version>-<epoch>`,
+  e.g. `18.7-spock5.0.15-coldfront1.0.0-1`, and two mutable tags keep the
+  version:
+  - `<postgres major.minor>-spock<major.minor.patch>-coldfront<version>`, e.g.
+    `18.7-spock5.0.15-coldfront1.0.0`
+  - `<postgres major>-spock<major>-coldfront<version>`, the latest image with
+    that ColdFront version, e.g. `18-spock5-coldfront1.0.0`
+
+  The tags without a version, such as `18-spock5-coldfront`, point at the
+  latest ColdFront.
+
+## Post-Quantum TLS
+
+Every image sets the system crypto policy to `DEFAULT:PQ`, so OpenSSL, and
+with it libpq, offers the hybrid post-quantum group `X25519MLKEM768` first in
+each TLS handshake and falls back to `X25519` with a peer that does not
+support it. The images ship OpenSSL 3.5 or later.
+
+| PostgreSQL | As a client (libpq, Spock subscriptions) | As a server |
+|---|---|---|
+| 18 and 19 | Offers `X25519MLKEM768` | Offers `X25519MLKEM768` once `ssl` is on, falling back to `X25519` or `P-256` |
+| 16 and 17 | Offers `X25519MLKEM768` | Not supported: `ssl_ecdh_curve` accepts one classical curve |
+
+A PostgreSQL server chooses its groups from `ssl_groups`, which takes
+precedence over the crypto policy. The PostgreSQL 18 and 19 images set it to
+`X25519MLKEM768:X25519:prime256v1` in `postgresql.conf.sample`, so every data
+directory `initdb` creates from the image, including one created by Patroni or
+CloudNativePG, starts with the hybrid group first and the classical groups as
+fallback. A data directory created before this default keeps its own
+`postgresql.conf`; set `ssl_groups` there, or through your deployment's
+PostgreSQL parameters, to enable it.
 
 ## Testing
 

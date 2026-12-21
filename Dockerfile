@@ -28,6 +28,14 @@ useradd -u ${POSTGRES_USER_ID} -m postgres -s /bin/bash
 dnf install -y epel-release dnf
 dnf config-manager --set-enabled crb
 dnf update -y --allowerasing
+
+# Put the hybrid post-quantum groups (X25519MLKEM768 first) at the front of
+# every TLS handshake the image makes, PostgreSQL's libpq included, so Spock
+# subscriptions and other client connections negotiate hybrid key exchange
+# with any server that offers it and fall back to X25519 with one that does
+# not. A PostgreSQL 18 or later server offers it only once ssl_groups lists it.
+update-crypto-policies --set DEFAULT:PQ
+
 # downloads.pgedge.com, not dnf.pgedge.com: the gated repository cannot serve
 # the package that configures access to it.
 dnf install -y https://downloads.pgedge.com/reporpm/pgedge-release-latest.noarch.rpm
@@ -89,6 +97,19 @@ xargs dnf install -y < /usr/share/pgedge/packages.txt
 # newer build in the channel must not replace them.
 dnf update -y --exclude='pgedge-*'
 dnf clean all
+
+# A PostgreSQL 18 or later server picks its key-exchange groups from
+# ssl_groups, not from the crypto policy, and the built-in default
+# ('X25519:prime256v1') has no post-quantum group. Set it in the sample that
+# initdb copies into every new data directory, the hybrid group first and the
+# classical groups as fallback, so a server with ssl on negotiates
+# X25519MLKEM768 with a client that offers it and X25519 or P-256 with one that
+# does not. An existing data directory keeps its own postgresql.conf.
+if (( POSTGRES_MAJOR_VERSION >= 18 )); then
+    sample="/usr/pgsql-${POSTGRES_MAJOR_VERSION}/share/postgresql.conf.sample"
+    sed -i "s|^#ssl_groups = .*|ssl_groups = 'X25519MLKEM768:X25519:prime256v1'|" "${sample}"
+    grep -q "^ssl_groups = 'X25519MLKEM768:X25519:prime256v1'$" "${sample}"
+fi
 
 EOF
 
@@ -386,12 +407,6 @@ CFEOF
 
 # Read by coldfront-entrypoint.sh. autoinstall stays off there: the RPM ships
 # all four extensions, and with allow_unsigned on it would fetch unsigned code.
-# Writable home for the config the entrypoint renders; the packaged one is
-# 0600 coldfront:coldfront and this image runs as postgres. Declared, not created
-# at runtime, so it is discoverable and mountable under --read-only.
-RUN install --verbose --directory --owner postgres --group postgres --mode 0700 \
-        /var/lib/pgedge/coldfront
-
 ENV COLDFRONT_PRELOAD="pg_duckdb,coldfront"
 ENV COLDFRONT_EXTENSION_DIR="/usr/lib/pgedge/coldfront/duckdb-extensions"
 

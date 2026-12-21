@@ -4,8 +4,9 @@
 # settings as -c arguments and execs that entrypoint, so POSTGRES_* variables,
 # _FILE secrets and /docker-entrypoint-initdb.d/ keep working. -c rather than
 # writing postgresql.conf: appending on every start would grow the file, and
-# args apply to an already-initialised PGDATA. Kubernetes never reaches here --
-# CNPG runs its own instance manager and configures from the Cluster spec.
+# args apply to an already-initialised PGDATA. Postgres under CloudNativePG
+# never reaches here -- CNPG runs its own instance manager and configures from
+# the Cluster spec -- but a Kubernetes Job running one of the tools does.
 
 set -o errexit
 set -o nounset
@@ -14,84 +15,19 @@ set -o nounset
 # SQL_ASCII. Prepended, so an operator's own value still wins.
 export POSTGRES_INITDB_ARGS="--encoding=UTF8 --locale=C ${POSTGRES_INITDB_ARGS:-}"
 
-# --- config for the Go tools -------------------------------------------------
-# They read YAML, not GUCs. The packaged /etc/pgedge/coldfront/config.yaml is an
-# example owned by the bare-metal service account and unreadable here, so
-# environment values are rendered instead.
-
-# section|key|variable, in emission order. An empty variable is skipped: s3 or
-# azure configures that backend, and neither selects vended credentials. The
-# config format allows exactly one, so setting both is passed through for the
-# tools to reject by name -- dropping one here would silently write to the
-# other store.
-_CF_FIELDS='postgres|dsn|COLDFRONT_PG_DSN
-iceberg|warehouse|COLDFRONT_WAREHOUSE
-iceberg|lakekeeper_endpoint|COLDFRONT_LAKEKEEPER
-s3|endpoint|COLDFRONT_S3_ENDPOINT
-s3|region|COLDFRONT_S3_REGION
-s3|access_key|COLDFRONT_S3_ACCESS_KEY
-s3|secret_key|COLDFRONT_S3_SECRET_KEY
-s3|use_ssl|COLDFRONT_S3_USE_SSL
-s3|url_style|COLDFRONT_S3_URL_STYLE
-azure|connection_string|COLDFRONT_AZURE_CONNECTION_STRING'
-
-# Writes the fields that are set to $1; succeeds only if something was, so the
-# caller can tell "unconfigured" from "configured". Single-quoted YAML: the only
-# escape is a doubled quote, so nothing else in a DSN or secret can change the
-# meaning.
-_cf_render_config() {
-    local out=$1 emitted='' section key var value
-    : > "$out"
-    chmod 0600 "$out"
-
-    while IFS='|' read -r section key var; do
-        [ -n "$section" ] || continue
-        value=${!var-}
-        [ -n "$value" ] || continue
-        # Fatal, not skipped: skipping would surface as the tool's "no config
-        # file" instead of naming the variable at fault.
-        case $value in
-            *$'\n'*)
-                echo "coldfront: ${var} must not contain a newline" >&2
-                exit 1
-                ;;
-        esac
-        if [ "$section" != "$emitted" ]; then
-            printf '%s:\n' "$section" >> "$out"
-            emitted=$section
-        fi
-        case $value in
-            true | false) printf '  %s: %s\n'   "$key" "$value" ;;
-            *)            printf "  %s: '%s'\n" "$key" "${value//\'/\'\'}" ;;
-        esac >> "$out"
-    done <<< "$_CF_FIELDS"
-
-    [ -s "$out" ]
-}
-
+# --- the Go tools ---------------------------------------------------------
+# Since ColdFront 1.0.0-beta3 the archiver, partitioner and compactor read
+# their configuration from the server (coldfront.partition_config,
+# coldfront.storage_secret, and the coldfront.warehouse and
+# coldfront.lakekeeper_endpoint settings) and connect from --dsn or the libpq
+# environment (PGHOST, PGUSER, PGSSLCERT, ...), as psql does. A deployment
+# YAML is only for a one-time "import --config", which the caller passes
+# itself. So the tools run unchanged: injecting -config would put it ahead of
+# a subcommand, which then never runs, and the compactor has no such flag.
 case ${1:-} in
 archiver | partitioner | compactor)
     _cf_tool=$1
     shift
-
-    _cf_flagged=0
-    for _cf_arg; do
-        case $_cf_arg in -config | -config=* | --config | --config=*) _cf_flagged=1 ;; esac
-    done
-
-    if [ "$_cf_flagged" = 0 ]; then
-        # COLDFRONT_CONFIG names a file to READ, never to write, and outranks
-        # rendering: COLDFRONT_WAREHOUSE and COLDFRONT_LAKEKEEPER are read by
-        # the postgres path too, so they are set even when a file is supplied.
-        _cf_rendered=${COLDFRONT_RENDER_CONFIG_TO:-/var/lib/pgedge/coldfront/config.yaml}
-        if [ -n "${COLDFRONT_CONFIG:-}" ]; then
-            set -- -config "$COLDFRONT_CONFIG" "$@"
-        elif _cf_render_config "$_cf_rendered"; then
-            echo "coldfront: rendered ${_cf_rendered} from the environment" >&2
-            set -- -config "$_cf_rendered" "$@"
-        fi
-    fi
-
     exec "/usr/bin/${_cf_tool}" "$@"
     ;;
 esac
