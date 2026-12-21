@@ -3,10 +3,8 @@
 ## Unreleased
 
 - Upgraded Spock to 5.0.15 in the spock 5 images
-- Upgraded ColdFront to 1.0.0 in the coldfront images, built from the staging
-  package channel
-- Upgraded pgmq to 1.13.2 and supautils to 4.0.1 in the standard images,
-  built from the staging package channel
+- Upgraded ColdFront to 1.0.0 in the coldfront images
+- Upgraded pgmq to 1.13.2 and supautils to 4.0.1 in the standard images
 - All images set the crypto policy to `DEFAULT:PQ`, so libpq and other TLS
   clients in the image offer hybrid post-quantum key exchange
   (`X25519MLKEM768`) first. PostgreSQL 18 and 19 servers offer it once
