@@ -1,0 +1,3 @@
+pgedge-spock50_17-5.1.0-beta1_1.el9
+pgedge-snowflake_17-2.6.1-1.el9
+pgedge-lolor_17-2.0.0-rc2_1.el9

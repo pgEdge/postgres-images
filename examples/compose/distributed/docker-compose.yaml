@@ -113,7 +113,7 @@ configs:
       #!/usr/bin/env bash
       set -Eeo pipefail
 
-      WANTED=("pg_stat_statements" "pgaudit" "snowflake" "spock" "postgis-3" "pg_stat_monitor" "pg_tokenizer" "pg_cron" "vectorize" "pgedge_vectorizer")
+      WANTED=("pg_stat_statements" "pgaudit" "snowflake" "spock" "lolor" "postgis-3" "pg_stat_monitor" "pg_tokenizer" "pg_cron" "vectorize" "pgedge_vectorizer")
 
       # Preload only the libraries this image ships: preloading a missing one
       # stops the postmaster. Not every extension has a build for every major.

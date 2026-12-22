@@ -760,10 +760,10 @@ func (r *TestRunner) Start() error {
 	// Note: We only include extensions that are guaranteed to be in all images
 	sharedLibs := ""
 	if includesMinimal(r.flavor) {
-		sharedLibs = "spock,snowflake"
+		sharedLibs = "spock,snowflake,lolor"
 	}
 	if includesStandard(r.flavor) {
-		sharedLibs = "spock,snowflake,pgaudit,supautils,pg_cron"
+		sharedLibs = "spock,snowflake,lolor,pgaudit,supautils,pg_cron"
 		// TEMPORARY: see hasTokenizerBM25. Preloading an extension the image
 		// does not ship stops the postmaster from starting at all.
 		if hasTokenizerBM25 {
@@ -790,7 +790,7 @@ func (r *TestRunner) Start() error {
 	// snowflake.node exists only once that extension is preloaded; passing it to
 	// the bare server makes the postmaster refuse to start.
 	if includesMinimal(r.flavor) {
-		cmd = append(cmd, "-c", "snowflake.node=1")
+		cmd = append(cmd, "-c", "snowflake.node=1", "-c", "lolor.node=1")
 	}
 	if includesStandard(r.flavor) {
 		// pg_cron only ever installs into the one database this names,
