@@ -4,12 +4,12 @@
 
 - Upgraded Spock to 5.1.0-beta1 in the spock 5 images, built from the staging
   package channel
-- Upgraded lolor to 2.0.0-rc2 in the spock 5 images, built from the staging
-  package channel. lolor must now be listed in `shared_preload_libraries`:
+- Upgraded lolor to 2.0.0-rc2 in the spock 5 and spock 6 images, built from the
+  staging package channel. lolor must now be listed in `shared_preload_libraries`:
   without it `CREATE EXTENSION lolor` and every call to a lolor function fail.
   On an existing database, add it and restart, then run
   `ALTER EXTENSION lolor UPDATE` as a superuser with
-  `spock.enable_ddl_replication` off, on every node; see the lolor 2.0.0
+  `spock.enable_ddl_replication` off (Spock 5 only), on every node; see the lolor 2.0.0
   release notes for the full steps. The compose examples and the image tests
   now preload lolor.
 

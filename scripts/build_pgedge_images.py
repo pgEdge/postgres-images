@@ -369,7 +369,8 @@ all_images: list[PgEdgeImage] = [
     *make_flavor_images(
         postgres_version="16.16",
         spock_version="6.0.0-beta2",
-        epochs={"minimal": 2, "standard": 2, "coldfront": 1},
+        epochs={"minimal": 3, "standard": 3, "coldfront": 2},
+        channels={"minimal": "staging", "standard": "staging", "coldfront": "staging"},
         flavor_versions={"coldfront": "1.0.0"},
         is_latest_for_pg_major=True,
         is_latest_for_spock_major=True,
@@ -378,7 +379,8 @@ all_images: list[PgEdgeImage] = [
     *make_flavor_images(
         postgres_version="17.12",
         spock_version="6.0.0-beta2",
-        epochs={"minimal": 2, "standard": 2, "coldfront": 1},
+        epochs={"minimal": 3, "standard": 3, "coldfront": 2},
+        channels={"minimal": "staging", "standard": "staging", "coldfront": "staging"},
         flavor_versions={"coldfront": "1.0.0"},
         is_latest_for_pg_major=True,
         is_latest_for_spock_major=True,
@@ -387,7 +389,8 @@ all_images: list[PgEdgeImage] = [
     *make_flavor_images(
         postgres_version="18.7",
         spock_version="6.0.0-beta2",
-        epochs={"minimal": 2, "standard": 2, "coldfront": 1},
+        epochs={"minimal": 3, "standard": 3, "coldfront": 2},
+        channels={"minimal": "staging", "standard": "staging", "coldfront": "staging"},
         flavor_versions={"coldfront": "1.0.0"},
         is_latest_for_pg_major=True,
         is_latest_for_spock_major=True,
@@ -396,7 +399,8 @@ all_images: list[PgEdgeImage] = [
     *make_flavor_images(
         postgres_version="19.0",
         spock_version="6.0.0-beta2",
-        epochs={"minimal": 2, "standard": 2},
+        epochs={"minimal": 3, "standard": 3},
+        channels={"minimal": "staging", "standard": "staging"},
         is_latest_for_pg_major=True,
         is_latest_for_spock_major=True,
     ),
